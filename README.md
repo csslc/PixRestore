@@ -22,7 +22,7 @@
 </div>
 
 
-![PixRestore](figs/fig1-new.jpg)
+![PixRestore](figs/fig1-new.png)
 
 ## ⏰ Update
 - **2026.8.17**: Code and models are released.
