@@ -26,6 +26,8 @@
 ![PixRestore](figs/fig1-new.png)
 
 ## ⏰ Update
+- **2026.12.15**: High-resolution tiled inference code and the 600-image [Real-World Benchmark](https://huggingface.co/VCLab-PolyU/PixRestore) are released.
+- **2026.11.30**: 🎉 PixRestore is accepted by **AAAI 2027**!
 - **2026.8.17**: Code and models are released.
 
 :star: If PixRestore is helpful to your images or projects, please help star this repo. Thanks! :hugs:
