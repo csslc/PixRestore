@@ -26,6 +26,7 @@
 ![PixRestore](figs/fig1-new.png)
 
 ## ⏰ Update
+- **2026.12.15**: Stage-1 multi-step pretrained models (`PixRestore-S/B/L/XL`) are released on [HuggingFace](https://huggingface.co/VCLab-PolyU/PixRestore/tree/main/pixrestore_stage1_multistep_models).
 - **2026.12.15**: High-resolution tiled inference code and the 600-image [Real-World Benchmark](https://huggingface.co/VCLab-PolyU/PixRestore) are released.
 - **2026.11.30**: 🎉 PixRestore is accepted by **AAAI 2027**!
 - **2026.8.17**: Code and models are released.
@@ -60,7 +61,9 @@ pip install -r requirements.txt
 
 ## 🍭 Quick Inference
 #### Step 1: Download the pretrained models
-Download the PixRestore model from [`obox`](https://sbox.myoas.com/l/Ba05f09268ea6081a)(pwd: PixRestore824), [HuggingFace](https://huggingface.co/VCLab-PolyU/PixRestore), or [BaiduNetdisk](https://pan.baidu.com/s/1OcIskV3JlHb320sWQOut7A?pwd=0825)(pwd: 0825).
+- **One-step models (Stage 2, recommended):** Download `pixrestore-{s,b,l,xl}` from [`obox`](https://sbox.myoas.com/l/Ba05f09268ea6081a)(pwd: PixRestore824), [HuggingFace](https://huggingface.co/VCLab-PolyU/PixRestore), or [BaiduNetdisk](https://pan.baidu.com/s/1OcIskV3JlHb320sWQOut7A?pwd=0825)(pwd: 0825).
+- **Multi-step models (Stage 1):** Download `pixrestore-{s,b,l,xl}` from [HuggingFace (`pixrestore_stage1_multistep_models`)](https://huggingface.co/VCLab-PolyU/PixRestore/tree/main/pixrestore_stage1_multistep_models).
+
 
 DINOv2 is downloaded from Meta's official torch hub on first use. For offline
 machines, clone [facebookresearch/dinov2](https://github.com/facebookresearch/dinov2)
@@ -74,23 +77,41 @@ and pass a local repository and/or checkpoint:
 
 The same fields can be set in `configs/train.yaml`.
 
-#### Step 2: Running testing command 
+#### Step 2: Running testing command
+- **One-step inference (Stage 2):**
   ```bash
   CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
-accelerate launch \
-  --multi_gpu \
-  --num_processes 8 \
-  inference.py \
-  --config configs/train.yaml \
-  -c /path/to/checkpoint \
-  -i /path/to/image_or_folder \
-  -o outputs/restored \
-  --test-mode center_crop \
-  --infer-steps 1 \
-  --cfg-scale 1.0 \
-  --method pixrestore \
-  --seed 0
+  accelerate launch \
+    --multi_gpu \
+    --num_processes 8 \
+    inference.py \
+    --config configs/train.yaml \
+    -c /path/to/checkpoint \
+    -i /path/to/image_or_folder \
+    -o outputs/restored \
+    --test-mode center_crop \
+    --infer-steps 1 \
+    --cfg-scale 1.0 \
+    --method pixrestore \
+    --seed 0
   ```
+- **Multi-step inference (Stage 1):**
+  ```bash
+  CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
+  accelerate launch \
+    --multi_gpu \
+    --num_processes 8 \
+    inference.py \
+    -c /path/to/pixrestore_stage1_multistep_models/pixrestore-s \
+    -i /path/to/image_or_folder \
+    -o outputs/restored_stage1 \
+    --test-mode center_crop \
+    --infer-steps 10 \
+    --cfg-scale 1.0 \
+    --method pixrestore_stage1 \
+    --seed 0
+  ```
+  Each Stage-1 model folder (`pixrestore-s/b/l/xl`) already includes its matching `config.json` (`--config` can be omitted). You can adjust `--infer-steps` (e.g., `10` or `4`) and `--cfg-scale` (e.g., `1.0` or `2.0`).
 
 For high-resolution images (e.g., 2K/4K), enable Gaussian-blended tiled inference by adding `--tile-size 512 --tile-overlap 128` (keeps the original resolution without cropping; `--tile-size 0` (default) disables tiling).
 
