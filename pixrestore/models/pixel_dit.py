@@ -402,15 +402,16 @@ class LightningDiT_PixelDiffusion(nn.Module):
         if self.same_condition_layer_weights:
             return z_stack.mean(dim=1)
 
-        gate_context = self._gate_context(z_stack, x, c, block_idx, deg_token=deg_token)
         if self.use_dino_layer_router:
             prior_probs = shared_prior_probs
             if prior_probs is None:
+                gate_context = self._gate_context(z_stack, x, c, block_idx, deg_token=deg_token)
                 content_logits = self.dino_prior_content_head(gate_context)
                 prior_probs = torch.softmax(content_logits.float(), dim=-1).to(dtype=content_logits.dtype).clamp_min(1e-08)
             weights = prior_probs.to(dtype=z_stack.dtype)
         else:
             prior_probs = None
+            gate_context = self._gate_context(z_stack, x, c, block_idx, deg_token=deg_token)
             weights = self.layer_gates(gate_context).softmax(dim=-1).to(dtype=z_stack.dtype)
 
         if self.use_dino_layer_router and compute_prior_loss and prior_probs is not None:

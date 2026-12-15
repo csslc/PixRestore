@@ -90,11 +90,16 @@ accelerate launch \
   --seed 0
   ```
 
+For high-resolution images (e.g., 2K/4K), enable Gaussian-blended tiled inference by adding `--tile-size 512 --tile-overlap 128` (keeps the original resolution without cropping; `--tile-size 0` (default) disables tiling).
+
 The "--input" argument can be set to an LQ image, an LQ image folder or a Json file in the following format.
 
 ```
 {"type": degradation, "data": dataset_name, "lq": "/path/to/input.png", "gt": "/path/to/target.png"}.
 ```
+
+## 📊 Real-World Benchmark
+We release our curated 600-image **PixRestore Real-World Benchmark** (`512×512`, 100 images each for `deblur`, `dehaze`, `deraindrop`, `derainstreak`, `desnow`, and `lowlightenhancement`) on [HuggingFace](https://huggingface.co/VCLab-PolyU/PixRestore) ([PixRestore_RealWorld_Benchmark.zip](https://huggingface.co/VCLab-PolyU/PixRestore/blob/main/PixRestore_RealWorld_Benchmark.zip)). After unzipping, pass `PixRestore_RealWorld_Benchmark/real_testdata.json` directly to `-i` / `--input` in `inference.py`.
 
 ## 🚋 Train
 #### Step1: Prepare training data
@@ -135,12 +140,12 @@ bash scripts/verify_gan.sh
 If our code helps your research or work, please consider citing our paper.
 The following are BibTeX references:
 
-```
-@article{sun2026pixrestore,
+```bibtex
+@inproceedings{sun2027pixrestore,
   title={PixRestore: Unified Image Restoration via Pixel Diffusion Transformer},
   author={Sun, Lingchen and Wu, Rongyuan and Kong, Xiangtao and Zhao, Jixin and Yi, Qiaosi and Sun, Yujing and Liu, Shuaizheng and Zhang, Zhengqiang and Zhang, Lei},
-  journal={arXiv preprint arXiv: https://arxiv.org/pdf/2608.16793},
-  year={2026}
+  booktitle={Proceedings of the AAAI Conference on Artificial Intelligence (AAAI)},
+  year={2027}
 }
 ```
 

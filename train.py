@@ -502,6 +502,9 @@ def main() -> None:
             progress.update(1)
             update_ema(ema, accelerator.unwrap_model(model), config.ema_decay)
             logs = {"loss": loss.detach(), "lr": scheduler.get_last_lr()[0]}
+            router_loss = getattr(accelerator.unwrap_model(model), "last_dino_layer_router_loss", None)
+            if router_loss is not None:
+                logs["router_loss"] = router_loss.detach()
             if flow.last_hierar_loss is not None:
                 logs["hierar_loss"] = flow.last_hierar_loss.detach()
             if generator_gan_loss is not None:

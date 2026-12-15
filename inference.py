@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import torch
+import torch.nn.functional as F
 import yaml
 from accelerate import Accelerator
 from PIL import Image
@@ -66,6 +67,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--dinov2-repository", help="Local DINOv2 repository")
     parser.add_argument("--dinov2-checkpoint", help="Local DINOv2 weights")
+    parser.add_argument("--tile-size", "--tile_size", type=int, default=0, help="Tile size for large images (0 disables tiling)")
+    parser.add_argument("--tile-overlap", "--tile_overlap", type=int, default=128, help="Overlap pixels between adjacent tiles")
     return parser.parse_args()
 
 
@@ -284,6 +287,87 @@ def crop_to_patch_multiple(image: Image.Image, patch_size: int) -> Image.Image:
     return image.crop((left, top, left + width, top + height))
 
 
+def _tile_positions(length: int, tile_size: int, overlap: int) -> list[int]:
+    if length <= tile_size:
+        return [0]
+    positions = list(range(0, length - tile_size + 1, tile_size - overlap))
+    if positions[-1] != length - tile_size:
+        positions.append(length - tile_size)
+    return positions
+
+
+def _reflect_pad_min(image: torch.Tensor, min_h: int, min_w: int) -> torch.Tensor:
+    while image.shape[-2] < min_h or image.shape[-1] < min_w:
+        h, w = image.shape[-2:]
+        pad_h = min(max(min_h - h, 0), h - 1)
+        pad_w = min(max(min_w - w, 0), w - 1)
+        if not pad_h and not pad_w:
+            return F.pad(image, (0, max(min_w - w, 0), 0, max(min_h - h, 0)), mode="replicate")
+        image = F.pad(image, (0, pad_w, 0, pad_h), mode="reflect")
+    return image
+
+
+class TiledPixelModel:
+    """Minimal Gaussian-blended tiled wrapper over LightningDiT for arbitrary large images."""
+
+    def __init__(self, model: torch.nn.Module, lq: torch.Tensor, tile_size: int, overlap: int) -> None:
+        self.model = model
+        self.tile_size = tile_size
+        self.original_size = tuple(lq.shape[-2:])
+        self.lq = _reflect_pad_min(lq, tile_size, tile_size)
+        h, w = self.lq.shape[-2:]
+        self.positions = [
+            (top, left)
+            for top in _tile_positions(h, tile_size, overlap)
+            for left in _tile_positions(w, tile_size, overlap)
+        ]
+        axis = (torch.arange(tile_size, dtype=torch.float32, device=lq.device) - (tile_size - 1) / 2) / tile_size
+        win = torch.exp(-axis.square() / (2 * 0.01))
+        self.weight = (win[:, None] * win[None, :])[None, None]
+        self.denominator = torch.zeros((1, 1, h, w), device=lq.device, dtype=torch.float32)
+        for top, left in self.positions:
+            self.denominator[..., top:top + tile_size, left:left + tile_size] += self.weight
+
+    @torch.no_grad()
+    def encode_features(self, feature_fn):
+        tiles = [feature_fn(self.lq[..., t:t + self.tile_size, l:l + self.tile_size]) for t, l in self.positions]
+        if tiles[0] is None:
+            return None
+        if isinstance(tiles[0], (list, tuple)):
+            return [torch.cat([item[i] for item in tiles], dim=1) for i in range(len(tiles[0]))]
+        return torch.cat(tiles, dim=1)
+
+    def _slice_features(self, features, idx: int):
+        if features is None:
+            return None
+        if isinstance(features, (list, tuple)):
+            return [self._slice_features(layer, idx) for layer in features]
+        tokens_per_tile = features.shape[1] // len(self.positions)
+        return features[:, idx * tokens_per_tile:(idx + 1) * tokens_per_tile]
+
+    def __call__(self, image: torch.Tensor, timestep: torch.Tensor, z=None, **kwargs):
+        size = self.tile_size
+        prediction = None
+        output_dtype = image.dtype
+        for idx, (top, left) in enumerate(self.positions):
+            out = self.model(
+                image[..., top:top + size, left:left + size],
+                timestep,
+                z=self._slice_features(z, idx),
+                **kwargs,
+            )
+            tile = out[0] if isinstance(out, (tuple, list)) else out
+            if prediction is None:
+                output_dtype = tile.dtype
+                prediction = torch.zeros((*tile.shape[:2], *image.shape[-2:]), device=tile.device, dtype=torch.float32)
+            prediction[..., top:top + size, left:left + size] += tile.float() * self.weight
+        return (prediction / self.denominator).to(output_dtype), None
+
+    def crop_output(self, output: torch.Tensor) -> torch.Tensor:
+        h, w = self.original_size
+        return output[..., :h, :w]
+
+
 def preprocess_image(image: Image.Image, args: argparse.Namespace, config: SimpleNamespace) -> Image.Image:
     image = image.convert("RGB")
     if args.upscale != 1:
@@ -291,6 +375,8 @@ def preprocess_image(image: Image.Image, args: argparse.Namespace, config: Simpl
             (round(image.width * args.upscale), round(image.height * args.upscale)),
             Image.Resampling.BICUBIC,
         )
+    if args.tile_size > 0 and max(image.size) > args.tile_size:
+        return image
     if args.test_mode == "resize":
         return resize_short_edge_and_crop(image, config.resolution)
     if args.test_mode == "center_crop":
@@ -314,15 +400,16 @@ def output_path(
     config: SimpleNamespace,
     infer_steps: int,
     schedule: str,
+    tile_tag: str = "",
 ) -> Path:
     if sample["manifest"]:
         name = safe_name(method or sample["method"], "pixrestore")
         folder = output_root / sample["type"] / sample["data"] / (
-            f"{name}_cfg{config.cfg_scale:g}_step{infer_steps}"
+            f"{name}{tile_tag}_cfg{config.cfg_scale:g}_step{infer_steps}"
         )
     else:
         folder = output_root / (
-            f"steps{infer_steps}_cfg{config.cfg_scale:g}_sched{schedule}"
+            f"steps{infer_steps}_cfg{config.cfg_scale:g}_sched{schedule}{tile_tag}"
         )
     return folder / f"{sample['path'].stem}.png"
 
@@ -348,6 +435,13 @@ def main() -> None:
     state = read_state_dict(weight_path)
     config_data = apply_checkpoint_architecture_flags(config_data, state)
     config = SimpleNamespace(**config_data)
+    if args.tile_size < 0:
+        raise ValueError(f"--tile-size must be >= 0, got {args.tile_size}")
+    if args.tile_size > 0:
+        if args.tile_size % config.patch_size != 0:
+            raise ValueError(f"--tile-size ({args.tile_size}) must be a multiple of patch_size ({config.patch_size})")
+        if not (0 <= args.tile_overlap < args.tile_size):
+            raise ValueError(f"--tile-overlap ({args.tile_overlap}) must satisfy 0 <= overlap < tile_size ({args.tile_size})")
 
     accelerator = Accelerator(mixed_precision=str(config.mixed_precision or "no"))
     logging.basicConfig(
@@ -389,24 +483,35 @@ def main() -> None:
             image = preprocess_image(image, args, config)
         lq = pil_to_tensor(image).unsqueeze(0).to(device).float().div_(127.5).sub_(1)
 
+        tiled = args.tile_size > 0 and max(lq.shape[-2:]) > args.tile_size
         with torch.no_grad(), accelerator.autocast():
-            features = (
-                extract_layers(
-                    encoder,
-                    lq,
-                    config.encoder_layers,
-                    config.encoder_input_size,
+            if tiled:
+                sampling_model = TiledPixelModel(model, lq, args.tile_size, args.tile_overlap)
+                sampling_lq = sampling_model.lq
+                features = (
+                    sampling_model.encode_features(
+                        lambda tile: extract_layers(encoder, tile, config.encoder_layers, config.encoder_input_size)
+                    )
+                    if encoder is not None
+                    else None
                 )
-                if encoder is not None
-                else None
-            )
+            else:
+                sampling_model = model
+                sampling_lq = lq
+                features = (
+                    extract_layers(encoder, lq, config.encoder_layers, config.encoder_input_size)
+                    if encoder is not None
+                    else None
+                )
             restored = flow.sample_multistep_fm(
-                model,
-                lq,
+                sampling_model,
+                sampling_lq,
                 venc_fea=features,
                 n_steps=args.infer_steps,
                 schedule=args.schedule,
             )
+            if tiled:
+                restored = sampling_model.crop_output(restored)
 
         destination = output_path(
             sample,
@@ -415,6 +520,7 @@ def main() -> None:
             config,
             args.infer_steps,
             args.schedule,
+            tile_tag=f"_tile{args.tile_size}_overlap{args.tile_overlap}" if tiled else "",
         )
         destination.parent.mkdir(parents=True, exist_ok=True)
         image = restored[0].float().cpu().add(1).mul(0.5).clamp(0, 1)

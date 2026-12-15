@@ -275,7 +275,7 @@ class PixelDiffusion(nn.Module):
         v_pred = (z_t - x_pred) / t_shifted_.clamp_min(self.args.t_eps)
         v_error = v_pred - v
         loss = _masked_mean_square(v_error, valid_loss_mask)
-        dino_layer_router_loss = getattr(model, 'last_dino_layer_router_loss', None)
+        dino_layer_router_loss = _get_model_attr(model, 'last_dino_layer_router_loss', None)
         if getattr(self.args, 'use_dino_layer_router', False) and (not getattr(self.args, 'same_condition_layer_weights', False)) and dino_layer_router_loss is not None:
             loss = loss + dino_layer_router_loss * float(getattr(self.args, 'dino_layer_router_loss_weight', 0.01))
         if getattr(self.args, 'use_hierar_loss', False) and dino_loss_fn is not None and (z_hq is not None):
