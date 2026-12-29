@@ -95,6 +95,7 @@ The same fields can be set in `configs/train.yaml`.
     --method pixrestore \
     --seed 0
   ```
+
 - **Multi-step inference (Stage 1):**
   ```bash
   CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
